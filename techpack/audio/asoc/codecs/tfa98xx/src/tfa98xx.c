@@ -403,7 +403,7 @@ static void tfa98xx_inputdev_unregister(struct tfa98xx *tfa98xx)
 	__tfa98xx_inputdev_check_register(tfa98xx, true);
 }
 
-#ifdef TFA_NON_DSP_SOLUTION
+#if defined(TFA_NON_DSP_SOLUTION) || defined(CONFIG_SND_SOC_TFA9874_FOR_DAVI)
 extern int send_tfa_cal_apr(void *buf, int cmd_size, bool bRead);
 #else
 int send_tfa_cal_apr(void *buf, int cmd_size, bool bRead)
