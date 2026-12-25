@@ -98,4 +98,5 @@ obj-$(CONFIG_QCOM_POWER_SUPPLY)		+= qcom/
 
 # xiaomi
 obj-y	+= maxim/
+obj-y	+= renesas/
 obj-y	+= ti/

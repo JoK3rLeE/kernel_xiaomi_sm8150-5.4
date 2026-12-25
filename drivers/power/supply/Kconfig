@@ -728,6 +728,7 @@ source "drivers/power/supply/qcom/Kconfig"
 
 # Xiaomi
 source "drivers/power/supply/maxim/Kconfig"
+source "drivers/power/supply/renesas/Kconfig"
 source "drivers/power/supply/ti/Kconfig"
 
 endif # POWER_SUPPLY
