@@ -36,6 +36,9 @@
 #if defined(CONFIG_MACH_XIAOMI_SM8150) && !defined(CONFIG_MACH_XIAOMI_VAYU)
 #include <soc/qcom/socinfo.h>
 #endif
+#ifdef CONFIG_SND_SOC_CS35L41_FOR_CEPH
+#define CS35L41_CODEC_NAME "cs35l41.0-0040"
+#endif
 #ifdef CONFIG_SND_SOC_TFA9874_FOR_DAVI
 #include "codecs/tfa98xx/inc/tfa_platform_interface_definition.h"
 #endif
@@ -6559,6 +6562,29 @@ static struct snd_soc_dai_link msm_mi2s_be_dai_links[] = {
 
 };
 
+#ifdef CONFIG_SND_SOC_CS35L41_FOR_CEPH
+SND_SOC_DAILINK_DEFS(quat_mi2s_rx_cs35l41,
+	DAILINK_COMP_ARRAY(COMP_CPU("msm-dai-q6-mi2s.3")),
+	DAILINK_COMP_ARRAY(COMP_CODEC(CS35L41_CODEC_NAME, "cs35l41-pcm")),
+	DAILINK_COMP_ARRAY(COMP_PLATFORM("msm-pcm-routing")));
+
+static struct snd_soc_dai_link quat_mi2s_rx_cs35l41_dai_links[] = {
+	{
+		.name = LPASS_BE_QUAT_MI2S_RX,
+		.stream_name = "Quaternary MI2S Playback",
+		.dynamic_be = 1,
+		.no_pcm = 1,
+		.dpcm_playback = 1,
+		.id = MSM_BACKEND_DAI_QUATERNARY_MI2S_RX,
+		.be_hw_params_fixup = msm_be_hw_params_fixup,
+		.ops = &msm_mi2s_be_ops,
+		.ignore_suspend = 1,
+		.ignore_pmdown_time = 1,
+		SND_SOC_DAILINK_REG(quat_mi2s_rx_cs35l41),
+	},
+};
+#endif
+
 #if defined(CONFIG_MACH_XIAOMI_SM8150) && !defined(CONFIG_MACH_XIAOMI_VAYU)
 static struct snd_soc_dai_link quat_mi2s_rx_tfa9874_dai_links[] = {
 	{
@@ -6707,6 +6733,9 @@ static struct snd_soc_dai_link msm_tavil_dai_links[
 			 ARRAY_SIZE(msm_mi2s_be_dai_links) +
 #if defined(CONFIG_MACH_XIAOMI_SM8150) && !defined(CONFIG_MACH_XIAOMI_VAYU)
 			 ARRAY_SIZE(quat_mi2s_rx_tfa9874_dai_links) +
+#ifdef CONFIG_SND_SOC_CS35L41_FOR_CEPH
+			 ARRAY_SIZE(quat_mi2s_rx_cs35l41_dai_links) +
+#endif
 #endif
 			 ARRAY_SIZE(msm_auxpcm_be_dai_links)];
 
@@ -6718,9 +6747,9 @@ static int msm_snd_card_tavil_late_probe(struct snd_soc_card *card)
 	int ret = 0;
 	void *mbhc_calibration;
 #ifdef CONFIG_SND_SOC_CS35L41_FOR_CEPH
-	struct snd_soc_dai_link *dai_link;
-	struct snd_soc_codec *cs35l41_codec;
-	struct snd_soc_dapm_context * cs35l41_dapm;
+	struct snd_soc_pcm_runtime *cs35l41_rtd;
+	struct snd_soc_component *cs35l41_comp;
+	struct snd_soc_dapm_context *cs35l41_dapm;
 #endif
 
 	rtd = snd_soc_get_pcm_runtime(card, be_dl_name);
@@ -6753,12 +6782,14 @@ static int msm_snd_card_tavil_late_probe(struct snd_soc_card *card)
 	}
 
 #ifdef CONFIG_SND_SOC_CS35L41_FOR_CEPH
-	dai_link = rtd->dai_link;
-	if (dai_link && dai_link->codec_name) {
-		if (!strcmp(dai_link->codec_name, CS35L41_CODEC_NAME)) {
-			dev_info(card->dev, "%s: found codec[%s]\n", __func__, CS35L41_CODEC_NAME);
-			cs35l41_codec = rtd->codec;
-			cs35l41_dapm = snd_soc_codec_get_dapm(cs35l41_codec);
+	cs35l41_rtd = snd_soc_get_pcm_runtime(card, LPASS_BE_QUAT_MI2S_RX);
+	if (cs35l41_rtd) {
+		cs35l41_comp = snd_soc_rtdcom_lookup(cs35l41_rtd,
+						     CS35L41_CODEC_NAME);
+		if (cs35l41_comp) {
+			dev_info(card->dev, "%s: found codec[%s]\n",
+				 __func__, CS35L41_CODEC_NAME);
+			cs35l41_dapm = snd_soc_component_get_dapm(cs35l41_comp);
 			snd_soc_dapm_ignore_suspend(cs35l41_dapm, "AMP Playback");
 			snd_soc_dapm_ignore_suspend(cs35l41_dapm, "AMP Capture");
 			snd_soc_dapm_ignore_suspend(cs35l41_dapm, "DSP1");
@@ -7140,6 +7171,13 @@ static struct snd_soc_card *populate_snd_card_dailinks(struct device *dev)
 					quat_mi2s_rx_tfa9874_dai_links,
 					sizeof(quat_mi2s_rx_tfa9874_dai_links));
 				total_links += ARRAY_SIZE(quat_mi2s_rx_tfa9874_dai_links);
+#ifdef CONFIG_SND_SOC_CS35L41_FOR_CEPH
+			} else if (get_hw_version_platform() == HARDWARE_PLATFORM_CEPHEUS) {
+				memcpy(msm_tavil_dai_links + total_links,
+					quat_mi2s_rx_cs35l41_dai_links,
+					sizeof(quat_mi2s_rx_cs35l41_dai_links));
+				total_links += ARRAY_SIZE(quat_mi2s_rx_cs35l41_dai_links);
+#endif
 			}
 #endif
 		}

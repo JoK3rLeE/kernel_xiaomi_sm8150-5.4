@@ -274,6 +274,7 @@ ifeq ($(KERNEL_BUILD), 1)
 	obj-y	+= bolero/
 	obj-y	+= tas256x/
 	obj-y	+= tfa98xx/
+	obj-$(CONFIG_MACH_XIAOMI_CEPHEUS)	+= cs35l41/
 	obj-y	+= wsa883x/
 	obj-y	+= rouleur/
 endif
