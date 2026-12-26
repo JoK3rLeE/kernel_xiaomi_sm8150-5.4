@@ -480,7 +480,7 @@ static int dsi_pll_7nm_get_gdsc_status(struct dsi_pll_resource *rsc)
 
 	reg = DSI_PLL_REG_R(rsc->gdsc_base, 0x0);
 	status = reg & BIT(31);
-	pr_err("reg:0x%x status:%d\n", reg, status);
+	pr_debug("reg:0x%x status:%d\n", reg, status);
 
 	return status;
 }
