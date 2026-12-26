@@ -7053,6 +7053,8 @@ static int fg_gen4_iio_write_raw(struct iio_dev *indio_dev,
 				fg->curr_cold_thermal_level = 1;
 		}
 		break;
+#endif
+#ifdef CONFIG_MACH_XIAOMI_SM8150
 	case PSY_IIO_CONSTANT_CHARGE_VOLTAGE:
 		if (fg->vbatt_full_volt_uv != val1)
 			rc = fg_set_constant_chg_voltage(fg, val1);
