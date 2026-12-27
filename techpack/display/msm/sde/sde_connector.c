@@ -901,6 +901,10 @@ void sde_connector_update_fod_hbm(struct drm_connector *connector)
 	dsi_panel_set_fod_hbm(display->panel, status);
 	mutex_unlock(&display->panel->panel_lock);
 	dsi_display_set_fod_ui(display, status);
+
+	if (!status && display->panel->dc_dim &&
+	    !display->panel->doze_enabled && !display->panel->hbm_mode)
+		_sde_connector_update_bl_scale(c_conn);
 }
 
 /* Set the backlight again when DC dimming was switched on or off. */
