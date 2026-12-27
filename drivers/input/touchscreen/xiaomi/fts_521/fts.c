@@ -164,6 +164,27 @@ static inline bool fts_is_fod_active(const struct fts_ts_info *info)
 {
 	return info->fod_status || info->udfps_enabled;
 }
+#ifdef CONFIG_FTS_FOD_AREA_REPORT
+static void fts_notify_fp_state(struct fts_ts_info *info, bool pressed,
+				unsigned long x, unsigned long y)
+{
+	bool state_changed = (info->fod_pressed != pressed) ||
+			     (pressed && (info->fod_x != x || info->fod_y != y));
+	bool udfps_changed = (info->udfps_pressed != pressed);
+
+	info->fod_pressed = pressed;
+	info->fod_x = pressed ? x : 0;
+	info->fod_y = pressed ? y : 0;
+	info->udfps_pressed = pressed;
+
+#ifdef CONFIG_TOUCHSCREEN_COMMON
+	if (state_changed && touchpanel_kobj)
+		sysfs_notify(touchpanel_kobj, NULL, "fp_state");
+#endif
+	if (udfps_changed)
+		sysfs_notify(&info->dev->kobj, NULL, "udfps_pressed");
+}
+#endif
 static int fts_chip_initialization(struct fts_ts_info *info, int init_type);
 static const char *fts_get_limit(struct fts_ts_info *info);
 static irqreturn_t fts_event_handler(int irq, void *ts_info);
@@ -194,6 +215,11 @@ void release_all_touches(struct fts_ts_info *info)
 	info->touch_id = 0;
 	info->touch_skip = 0;
 	info->fod_id = 0;
+#ifdef CONFIG_FTS_FOD_AREA_REPORT
+	info->fod_coordinate_update = false;
+	info->fod_overlap = 0;
+	fts_notify_fp_state(info, false, 0, 0);
+#endif
 #ifdef STYLUS_MODE
 	info->stylus_id = 0;
 #endif
@@ -2604,13 +2630,15 @@ static ssize_t fts_fod_status_store(struct kobject *kobj,
 				    struct kobj_attribute *attr,
 				    const char *buf, size_t count)
 {
-	unsigned int enabled;
-	int ret;
+	int val, ret;
+	bool enabled;
 
-	if (kstrtouint(buf, 10, &enabled))
+	if (kstrtoint(buf, 10, &val))
 		return -EINVAL;
 
-	ret = fts_set_fod_status(fts_info, !!enabled);
+	/* Treat Xiaomi's -1 and 100 sentinel values as FOD disabled */
+	enabled = (val > 0 && val != 100);
+	ret = fts_set_fod_status(fts_info, enabled);
 	if (ret < OK)
 		return -EIO;
 
@@ -2620,6 +2648,18 @@ static ssize_t fts_fod_status_store(struct kobject *kobj,
 static struct tp_common_ops fod_status_ops = {
 	.show = fts_fod_status_show,
 	.store = fts_fod_status_store,
+};
+
+static ssize_t fts_fp_state_show(struct kobject *kobj,
+				 struct kobj_attribute *attr, char *buf)
+{
+	return snprintf(buf, PAGE_SIZE, "%lu,%lu,%d\n", fts_info->fod_x,
+			fts_info->fod_y, fts_info->fod_pressed);
+}
+
+static struct tp_common_ops fp_state_ops = {
+	.show = fts_fp_state_show,
+	.store = NULL,
 };
 #endif
 
@@ -2632,11 +2672,12 @@ static ssize_t fts_fod_test_store(struct device *dev,
 	struct fts_ts_info *info = dev_get_drvdata(dev);
 
 	logError(1, " %s %s,buf:%s,count:%zu\n", tag, __func__, buf, count);
-	sscanf(buf, "%u", &value);
+	if (kstrtoint(buf, 10, &value))
+		return -EINVAL;
 	if (value) {
 		input_report_key(info->input_dev, BTN_INFO, 1);
 		input_report_key(info->input_dev, KEY_INFO, 1);
-		info->fod_pressed = true;
+		fts_notify_fp_state(info, true, CENTER_X, CENTER_Y);
 		input_sync(info->input_dev);
 		input_mt_slot(info->input_dev, 0);
 		input_mt_report_slot_state(info->input_dev, MT_TOOL_FINGER, 1);
@@ -2654,6 +2695,7 @@ static ssize_t fts_fod_test_store(struct device *dev,
 		input_report_abs(info->input_dev, ABS_MT_TRACKING_ID, -1);
 		input_report_key(info->input_dev, BTN_INFO, 0);
 		input_report_key(info->input_dev, KEY_INFO, 0);
+		fts_notify_fp_state(info, false, 0, 0);
 		input_sync(info->input_dev);
 	}
 	return count;
@@ -3544,6 +3586,7 @@ static void fts_enter_pointer_event_handler(struct fts_ts_info *info,
 		input_report_key(info->input_dev, KEY_INFO, 0);
 		info->fod_coordinate_update = false;
 		info->fod_overlap = 0;
+		fts_notify_fp_state(info, false, 0, 0);
 		logError(0, "%s  %s :  FOD Release :%d\n", tag, __func__,
 			 touchId);
 		__clear_bit(touchId, &info->sleep_finger);
@@ -3661,6 +3704,7 @@ static void fts_leave_pointer_event_handler(struct fts_ts_info *info,
 		input_report_key(info->input_dev, BTN_INFO, 0);
 		input_report_key(info->input_dev, KEY_INFO, 0);
 		info->fod_coordinate_update = false;
+		fts_notify_fp_state(info, false, 0, 0);
 	}
 #endif
 	input_mt_report_slot_state(info->input_dev, tool, 0);
@@ -3669,12 +3713,8 @@ static void fts_leave_pointer_event_handler(struct fts_ts_info *info,
 		if (!touch_condition)
 			input_report_key(info->input_dev, BTN_TOOL_FINGER, 0);
 #ifdef CONFIG_FTS_FOD_AREA_REPORT
-		info->fod_pressed = false;
 		info->fod_overlap = 0;
-		if (info->udfps_pressed) {
-			info->udfps_pressed = false;
-			sysfs_notify(&info->dev->kobj, NULL, "udfps_pressed");
-		}
+		fts_notify_fp_state(info, false, 0, 0);
 		input_report_key(info->input_dev, BTN_INFO, 0);
 		input_report_key(info->input_dev, KEY_INFO, 0);
 		finger_report_flag = false;
@@ -4063,19 +4103,22 @@ static void fts_gesture_event_handler(struct fts_ts_info *info,
 				if ((info->sensor_sleep &&
 				     !info->sleep_finger) ||
 				    !info->sensor_sleep) {
-					info->fod_pressed = true;
-					if (info->sensor_sleep && info->udfps_enabled &&
-					    !info->udfps_pressed) {
+					unsigned long press_x =
+						info->sensor_sleep ? x : info->fod_x;
+					unsigned long press_y =
+						info->sensor_sleep ? y : info->fod_y;
+
+					if (info->sensor_sleep && !info->udfps_pressed) {
 						pm_wakeup_event(info->dev, 500);
 						goodix_fp_boost();
-						info->udfps_pressed = true;
-						sysfs_notify(&info->dev->kobj, NULL, "udfps_pressed");
-						logError(0, "%s %s: screen-off UDFPS press\n", tag, __func__);
+						logError(0, "%s %s: screen-off UDFPS press (%lu,%lu)\n",
+							 tag, __func__, press_x, press_y);
 					}
 					input_report_key(info->input_dev,
 							 BTN_INFO, 1);
 					input_report_key(info->input_dev,
 							 KEY_INFO, 1);
+					input_sync(info->input_dev);
 					if (info->fod_id) {
 						fod_id = ffs(info->fod_id) - 1;
 						if (info->fod_id &
@@ -4102,25 +4145,16 @@ static void fts_gesture_event_handler(struct fts_ts_info *info,
 						input_report_key(
 							info->input_dev,
 							BTN_TOOL_FINGER, 1);
-						if (info->sensor_sleep) {
-							input_report_abs(
-								info->input_dev,
-								ABS_MT_POSITION_X,
-								x);
-							input_report_abs(
-								info->input_dev,
-								ABS_MT_POSITION_Y,
-								y);
-						} else {
-							input_report_abs(
-								info->input_dev,
-								ABS_MT_POSITION_X,
-								info->fod_x);
-							input_report_abs(
-								info->input_dev,
-								ABS_MT_POSITION_Y,
-								info->fod_y);
-						}
+						input_report_abs(
+							info->input_dev,
+							ABS_MT_POSITION_X,
+							press_x);
+						input_report_abs(
+							info->input_dev,
+							ABS_MT_POSITION_Y,
+							press_y);
+						if (!info->sensor_sleep)
+							info->fod_coordinate_update = false;
 						input_report_abs(
 							info->input_dev,
 							ABS_MT_WIDTH_MAJOR,
@@ -4138,18 +4172,16 @@ static void fts_gesture_event_handler(struct fts_ts_info *info,
 							fod_overlap);
 					}
 					input_sync(info->input_dev);
+					fts_notify_fp_state(info, true, press_x, press_y);
 				}
 			}
 			goto gesture_done;
 		} else if (event[2] == GEST_ID_SINGTAP && fts_is_fod_active(info) &&
 			   !info->single_tap_enabled) {
-			input_report_key(info->input_dev, KEY_GOTO, 1);
-			input_sync(info->input_dev);
-			input_report_key(info->input_dev, KEY_GOTO, 0);
-			input_sync(info->input_dev);
+			fts_input_report_key(info, KEY_GOTO);
 			info->sleep_finger = 0;
 			info->fod_overlap = 0;
-			info->fod_pressed = false;
+			fts_notify_fp_state(info, false, 0, 0);
 			goto gesture_done;
 		}
 #endif
@@ -4160,6 +4192,7 @@ static void fts_gesture_event_handler(struct fts_ts_info *info,
 			pm_wakeup_event(info->dev, 500);
 			info->double_tap_pressed = true;
 			sysfs_notify(&info->dev->kobj, NULL, "double_tap_pressed");
+			fts_input_report_key(info, KEY_WAKEUP);
 			info->dbclick_count++;
 			logError(0, "%s %s: double tap! count=%d\n", tag, __func__, info->dbclick_count);
 			needCoords = 0;
@@ -4171,6 +4204,7 @@ static void fts_gesture_event_handler(struct fts_ts_info *info,
 			pm_wakeup_event(info->dev, 500);
 			info->single_tap_pressed = true;
 			sysfs_notify(&info->dev->kobj, NULL, "single_tap_pressed");
+			fts_input_report_key(info, KEY_GOTO);
 			logError(0, "%s %s: single tap!\n", tag, __func__);
 			needCoords = 0;
 			goto gesture_done;
@@ -5112,7 +5146,7 @@ static int fts_mode_handler(struct fts_ts_info *info, int force)
 							tag, __func__, ret);
 			}
 			res |= ret;
-			info->fod_status_set = true;
+			info->fod_status_set = (res >= OK);
 		} else {
 #endif
 			logError(1, "%s %s: Sense OFF! \n", tag, __func__);
@@ -6591,39 +6625,17 @@ static void fts_switch_mode_work(struct work_struct *work)
 
 	struct fts_ts_info *info = ms->info;
 	unsigned char value = ms->mode;
-	static const char *fts_gesture_on = "01 20";
-	char *gesture_result;
-	int size = 6 * 2 + 1;
-	char ch[16] = {
-		0x0,
-	};
 
 	logError(1, "%s %s mode:%d\n", tag, __func__, value);
 
 	if (value >= INPUT_EVENT_WAKUP_MODE_OFF &&
 	    value <= INPUT_EVENT_WAKUP_MODE_ON) {
+#ifdef GESTURE_MODE
+		fts_set_double_tap_enabled(
+			info, !!(value - INPUT_EVENT_WAKUP_MODE_OFF));
+#else
 		info->gesture_enabled = value - INPUT_EVENT_WAKUP_MODE_OFF;
-		if (info->gesture_enabled) {
-			gesture_result = (u8 *)kzalloc(size, GFP_KERNEL);
-			if (gesture_result != NULL) {
-				fts_gesture_mask_store(info->dev, NULL,
-						       fts_gesture_on,
-						       strlen(fts_gesture_on));
-				fts_gesture_mask_show(info->dev, NULL,
-						      gesture_result);
-				if (strncmp("{ 00000000 }", gesture_result,
-					    size - 1))
-					logError(
-						1,
-						"%s %s:store gesture mask error\n",
-						tag, __func__);
-				kfree(gesture_result);
-				gesture_result = NULL;
-			}
-		}
-		snprintf(ch, sizeof(ch), "%s",
-			 (value - INPUT_EVENT_WAKUP_MODE_OFF) ? "enabled" :
-								"disabled");
+#endif
 	} else if (value >= INPUT_EVENT_COVER_MODE_OFF &&
 		   value <= INPUT_EVENT_COVER_MODE_ON) {
 		info->glove_enabled = value - INPUT_EVENT_COVER_MODE_OFF;
@@ -7671,6 +7683,12 @@ static int fts_probe(struct spi_device *client)
 	retval = tp_common_set_fod_status_ops(&fod_status_ops);
 	if (retval < 0) {
 		logError(1, "%s %s: Failed to create fod_status node err=%d\n",
+			 tag, __func__, retval);
+	}
+
+	retval = tp_common_set_fp_state_ops(&fp_state_ops);
+	if (retval < 0) {
+		logError(1, "%s %s: Failed to create fp_state node err=%d\n",
 			 tag, __func__, retval);
 	}
 #endif
